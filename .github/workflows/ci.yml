@@ -1,0 +1,157 @@
+name: CI
+
+on:
+  push:
+    branches: [ main, develop ]
+  pull_request:
+    branches: [ main, develop ]
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    
+    services:
+      postgres:
+        image: postgres:15-alpine
+        env:
+          POSTGRES_USER: loguser
+          POSTGRES_PASSWORD: logpass
+          POSTGRES_DB: logsdb
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+        ports:
+          - 5432:5432
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v3
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v3
+        with:
+          node-version: '18'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Build
+        run: npm run build
+
+      - name: Run migrations
+        env:
+          DATABASE_URL: postgresql://loguser:logpass@localhost:5432/logsdb
+        run: npm run migrate
+
+      - name: Run tests
+        env:
+          DATABASE_URL: postgresql://loguser:logpass@localhost:5432/logsdb
+          TEST_BASE_URL: http://localhost:8080
+        run: npm run test:run
+
+  docker-build:
+    runs-on: ubuntu-latest
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v3
+
+      - name: Build Docker image
+        run: docker build -t log-ingestion-service .
+
+      - name: Test Docker Compose
+        run: |
+          docker compose up -d
+          sleep 15
+          curl --fail http://localhost:8080/health || exit 1
+          docker compose down -v
+
+  contract-test-no-auth:
+    runs-on: ubuntu-latest
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v3
+
+      - name: Start services (no auth)
+        run: |
+          docker compose up -d
+          sleep 15
+
+      - name: Test health endpoint
+        run: curl --fail http://localhost:8080/health
+
+      - name: Test POST /logs (no auth)
+        run: |
+          curl -X POST http://localhost:8080/logs \
+            -H "Content-Type: application/json" \
+            -d '{"logs":[{"timestamp":"2026-07-20T14:00:00Z","level":"info","service":"test","message":"test"}]}' \
+            --fail
+
+      - name: Test GET /logs (no auth)
+        run: curl --fail http://localhost:8080/logs
+
+      - name: Test GET /logs/aggregate (no auth)
+        run: |
+          curl --fail "http://localhost:8080/logs/aggregate?since=2026-07-20T14:00:00Z&until=2026-07-20T15:00:00Z&bucket=1m"
+
+      - name: Cleanup
+        run: docker compose down -v
+
+  contract-test-with-auth:
+    runs-on: ubuntu-latest
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v3
+
+      - name: Start services (with auth)
+        env:
+          AUTH_ENABLED: true
+          LOADGEN_API_KEY: test-loadgen-key-12345
+        run: |
+          docker compose up -d
+          sleep 15
+
+      - name: Test health endpoint (no auth required)
+        run: curl --fail http://localhost:8080/health
+
+      - name: Test POST /logs without auth (should fail)
+        run: |
+          STATUS=$(curl -X POST http://localhost:8080/logs \
+            -H "Content-Type: application/json" \
+            -d '{"logs":[{"timestamp":"2026-07-20T14:00:00Z","level":"info","service":"test","message":"test"}]}' \
+            -w "%{http_code}" -o /dev/null -s)
+          if [ "$STATUS" != "401" ]; then
+            echo "Expected 401, got $STATUS"
+            exit 1
+          fi
+
+      - name: Test POST /logs with valid bearer token
+        run: |
+          curl -X POST http://localhost:8080/logs \
+            -H "Content-Type: application/json" \
+            -H "Authorization: Bearer test-loadgen-key-12345" \
+            -d '{"logs":[{"timestamp":"2026-07-20T14:00:00Z","level":"info","service":"test","message":"test"}]}' \
+            --fail
+
+      - name: Test GET /logs with valid bearer token
+        run: |
+          curl --fail \
+            -H "Authorization: Bearer test-loadgen-key-12345" \
+            http://localhost:8080/logs
+
+      - name: Test GET /logs/aggregate with valid bearer token
+        run: |
+          curl --fail \
+            -H "Authorization: Bearer test-loadgen-key-12345" \
+            "http://localhost:8080/logs/aggregate?since=2026-07-20T14:00:00Z&until=2026-07-20T15:00:00Z&bucket=1m"
+
+      - name: Cleanup
+        run: docker compose down -v

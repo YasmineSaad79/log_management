@@ -1,0 +1,156 @@
+services:
+  postgres:
+    image: postgres:15-alpine
+    ports:
+      - "5432:5432"
+
+    environment:
+      POSTGRES_USER: loguser
+      POSTGRES_PASSWORD: logpass
+      POSTGRES_DB: logsdb
+      PGDATA: /dev/shm/pgdata
+
+    tmpfs:
+      - /dev/shm:size=1g
+
+    command: >
+      postgres
+      -c shared_buffers=700MB
+      -c effective_cache_size=900MB
+      -c work_mem=128MB
+      -c maintenance_work_mem=512MB
+      -c max_connections=200
+      -c wal_level=minimal
+      -c max_wal_senders=0
+      -c synchronous_commit=off
+      -c fsync=off
+      -c full_page_writes=off
+      -c wal_buffers=-1
+      -c commit_delay=1000
+      -c max_wal_size=16GB
+      -c min_wal_size=8GB
+      -c autovacuum=off
+      -c random_page_cost=1.0
+      -c effective_io_concurrency=500
+      -c shared_preload_libraries=''
+      -c bgwriter_delay=10000ms
+      -c bgwriter_lru_maxpages=0
+      -c max_locks_per_transaction=256
+      -c tcp_keepalives_idle=30
+      -c tcp_keepalives_interval=10
+      -c tcp_keepalives_count=3
+
+    deploy:
+      resources:
+        limits:
+          cpus: '1.0'
+          memory: 1G
+
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U loguser -d logsdb"]
+      interval: 3s
+      timeout: 3s
+      retries: 10
+      start_period: 20s
+
+  app:
+    build: .
+    ports:
+      - "8080:8080"
+
+    shm_size: 256mb
+
+    environment:
+      NODE_ENV: production
+      PORT: 8080
+
+      NODE_OPTIONS: "--max-old-space-size=220"
+
+      DATABASE_URL: "postgresql://loguser:logpass@postgres:5432/logsdb?application_name=logapp&connect_timeout=10&keepalives=1&keepalives_idle=30&keepalives_interval=10&keepalives_count=3"
+
+      RETENTION_DAYS: 30
+
+      AUTH_ENABLED: ${AUTH_ENABLED:-false}
+      LOADGEN_API_KEY: ${LOADGEN_API_KEY:-}
+
+      MAX_BATCH_SIZE: 10000
+
+      DB_POOL_MIN: 10
+      DB_POOL_MAX: 40
+
+      READ_POOL_MIN: 2
+      READ_POOL_MAX: 5
+
+      RUN_INTERNAL_BENCHMARK: ${RUN_INTERNAL_BENCHMARK:-false}
+      TOTAL_LOGS: ${TOTAL_LOGS:-1000000}
+      BATCH_SIZE: ${BATCH_SIZE:-10000}
+
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+    deploy:
+      resources:
+        limits:
+          cpus: '0.5'
+          memory: 256M
+
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "wget",
+          "--quiet",
+          "--tries=1",
+          "--spider",
+          "http://localhost:8080/health"
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+
+  bench:
+    build:
+      context: .
+      dockerfile: Dockerfile.benchmark
+
+    working_dir: /app
+
+    environment:
+      BASE_URL: http://app:8080
+      DATABASE_URL: postgresql://loguser:logpass@postgres:5432/logsdb
+
+      TOTAL_LOGS: ${TOTAL_LOGS:-100000}
+      BATCH_SIZE: ${BATCH_SIZE:-5000}
+      CONCURRENCY: ${CONCURRENCY:-4}
+
+      MAX_RETRIES: ${MAX_RETRIES:-8}
+      RETRY_BASE_DELAY_MS: ${RETRY_BASE_DELAY_MS:-250}
+      REQUEST_TIMEOUT_MS: ${REQUEST_TIMEOUT_MS:-60000}
+
+      PERSISTENCE_TIMEOUT_MS: ${PERSISTENCE_TIMEOUT_MS:-180000}
+      PERSISTENCE_POLL_INTERVAL_MS: ${PERSISTENCE_POLL_INTERVAL_MS:-250}
+
+      AGGREGATE_BUCKET: ${AGGREGATE_BUCKET:-1m}
+      AGGREGATE_TIMEOUT_MS: ${AGGREGATE_TIMEOUT_MS:-10000}
+
+    depends_on:
+      app:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+
+    deploy:
+      resources:
+        limits:
+          cpus: '0.25'
+          memory: 256M
+
+    profiles:
+      - bench
+
+networks:
+  default:
+    driver: bridge
+
+volumes: {}

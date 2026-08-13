@@ -1,0 +1,51 @@
+{
+  "name": "log-ingestion-service",
+  "version": "1.0.0",
+  "description": "High-performance log ingestion and query service",
+  "main": "dist/index.js",
+  "scripts": {
+    "build": "tsc",
+    "start": "node dist/index.js",
+    "dev": "tsx watch src/index.ts",
+    "test": "jest",
+    "test:run": "jest --runInBand",
+    "lint": "eslint src --ext .ts",
+    "migrate": "tsx src/db/migrate.ts",
+    "bench:performance": "tsx benchmarks/performance-benchmark.ts",
+    "docker:down": "docker compose down -v",
+    "docker:logs": "docker compose logs -f app"
+  },
+  "keywords": [
+    "logs",
+    "observability",
+    "postgresql"
+  ],
+  "author": "",
+  "license": "MIT",
+  "dependencies": {
+    "dotenv": "^16.3.1",
+    "drizzle-orm": "^0.29.3",
+    "express": "^4.18.2",
+    "pg": "^8.11.3",
+    "pg-copy-streams": "^6.0.5",
+    "zod": "^3.22.4"
+  },
+  "devDependencies": {
+    "@types/express": "^4.17.21",
+    "@types/jest": "^29.5.11",
+    "@types/node": "^20.11.5",
+    "@types/pg": "^8.10.9",
+    "@types/pg-copy-streams": "^1.2.2",
+    "@typescript-eslint/eslint-plugin": "^6.19.0",
+    "@typescript-eslint/parser": "^6.19.0",
+    "drizzle-kit": "^0.20.10",
+    "eslint": "^8.56.0",
+    "jest": "^29.7.0",
+    "ts-jest": "^29.1.1",
+    "tsx": "^4.7.0",
+    "typescript": "^5.3.3"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  }
+}
